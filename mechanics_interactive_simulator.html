@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Симулятор руху візка похилою площиною</title>
+<style>
+  :root { color-scheme: light; }
+  body { margin:0; font-family: Arial, sans-serif; background:#f2f5f9; color:#172033; }
+  .wrap { max-width:1000px; margin:24px auto; padding:18px; }
+  h1 { margin:0 0 8px; font-size:clamp(24px,4vw,34px); }
+  .intro { margin:0 0 18px; color:#526078; line-height:1.5; }
+  .panel { background:white; border-radius:16px; padding:18px; box-shadow:0 5px 22px #1c315012; margin-bottom:16px; }
+  .controls { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:18px; }
+  label { display:flex; justify-content:space-between; gap:10px; font-weight:700; margin-bottom:8px; }
+  input[type=range] { width:100%; accent-color:#2563eb; }
+  .value { color:#2563eb; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  canvas { width:100%; height:auto; display:block; background:linear-gradient(#eaf4ff,#fbfdff); border-radius:12px; }
+  .buttons { display:flex; flex-wrap:wrap; gap:10px; margin-top:14px; }
+  button { border:0; border-radius:10px; padding:11px 17px; font-size:15px; font-weight:700; cursor:pointer; background:#2563eb; color:white; }
+  button.secondary { background:#e7edf7; color:#24324a; }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); gap:10px; margin-top:14px; }
+  .stat { background:#f3f6fb; border-radius:11px; padding:12px; }
+  .stat span { display:block; color:#64748b; font-size:13px; margin-bottom:5px; }
+  .stat strong { font-size:21px; font-variant-numeric:tabular-nums; }
+  .note { color:#526078; line-height:1.5; font-size:14px; }
+  .formula { background:#f3f6fb; padding:12px 14px; border-radius:10px; line-height:1.7; }
+  @media(max-width:600px){ .wrap{padding:12px;margin:8px auto}.panel{padding:13px} }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Інтерактивний симулятор механічного руху</h1>
+  <p class="intro">Досліджуй, як кут нахилу та тертя впливають на рух іграшкового візка похилою площиною. Змінюй параметри та запускай експеримент.</p>
+
+  <section class="panel">
+    <div class="controls">
+      <div>
+        <label for="angle">Кут нахилу <span class="value" id="angleVal">20°</span></label>
+        <input id="angle" type="range" min="5" max="45" value="20">
+      </div>
+      <div>
+        <label for="distance">Довжина площини <span class="value" id="distanceVal">2,0 м</span></label>
+        <input id="distance" type="range" min="1" max="5" step="0.5" value="2">
+      </div>
+      <div>
+        <label for="friction">Коефіцієнт тертя <span class="value" id="frictionVal">0,05</span></label>
+        <input id="friction" type="range" min="0" max="0.3" step="0.01" value="0.05">
+      </div>
+      <div>
+        <label for="start">Початкова швидкість <span class="value" id="startVal">0,0 м/с</span></label>
+        <input id="start" type="range" min="0" max="2" step="0.1" value="0">
+      </div>
+    </div>
+    <div class="buttons">
+      <button id="run">▶ Запустити рух</button>
+      <button class="secondary" id="reset">↺ Скинути</button>
+    </div>
+  </section>
+
+  <section class="panel">
+    <canvas id="scene" width="900" height="390" aria-label="Анімація візка на похилій площині"></canvas>
+    <div class="stats">
+      <div class="stat"><span>Прискорення</span><strong id="acc">— м/с²</strong></div>
+      <div class="stat"><span>Час руху</span><strong id="time">— с</strong></div>
+      <div class="stat"><span>Кінцева швидкість</span><strong id="velocity">— м/с</strong></div>
+      <div class="stat"><span>Пройдений шлях</span><strong id="travel">0,00 м</strong></div>
+    </div>
+    <p class="note" id="status" aria-live="polite">Зміни параметри та натисни «Запустити рух».</p>
+  </section>
+
+  <section class="panel">
+    <h2>Фізична модель</h2>
+    <div class="formula">
+      Прискорення вздовж похилої площини:<br>
+      <strong>a = g · (sin α − μ · cos α)</strong><br>
+      Час руху зі стану спокою:<br>
+      <strong>t = (√(v₀² + 2as) − v₀) / a</strong><br>
+      Кінцева швидкість:<br>
+      <strong>v = v₀ + at</strong>
+    </div>
+    <p class="note">Тут g = 9,81 м/с², α — кут нахилу, μ — коефіцієнт тертя, s — довжина площини, v₀ — початкова швидкість. Це спрощена модель: вона не враховує обертання коліс, опір повітря та нерівності поверхні.</p>
+    <p class="note" id="explain"></p>
+  </section>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const canvas = $('scene'), ctx = canvas.getContext('2d');
+const controls = ['angle','distance','friction','start'];
+let running = false, frame = 0, last = 0, elapsed = 0, distanceDone = 0;
+let model = {};
+
+function fmt(n, d=2) { return n.toFixed(d).replace('.', ','); }
+function readModel() {
+  const angle = +$('angle').value, s = +$('distance').value;
+  const mu = +$('friction').value, v0 = +$('start').value;
+  const rad = angle * Math.PI / 180, g = 9.81;
+  const a = g * (Math.sin(rad) - mu * Math.cos(rad));
+  let t = Infinity, vf = v0;
+  if (a > 0.0001) {
+    t = (Math.sqrt(v0*v0 + 2*a*s) - v0) / a;
+    vf = v0 + a*t;
+  } else if (v0 > 0) {
+    // If acceleration is zero or negative, the cart may still move initially.
+    const disc = v0*v0 + 2*a*s;
+    if (disc >= 0) {
+      const root = Math.sqrt(disc);
+      const candidate = (-v0 + root) / a;
+      if (candidate > 0 && Number.isFinite(candidate)) t = candidate;
+      vf = Math.sqrt(Math.max(0, disc));
+    }
+  }
+  model = {angle,s,mu,v0,a,t,vf,rad};
+  $('angleVal').textContent = angle + '°';
+  $('distanceVal').textContent = fmt(s,1) + ' м';
+  $('frictionVal').textContent = fmt(mu,2);
+  $('startVal').textContent = fmt(v0,1) + ' м/с';
+  $('acc').textContent = fmt(a) + ' м/с²';
+  $('time').textContent = Number.isFinite(t) ? fmt(t) + ' с' : 'Не рухається';
+  $('velocity').textContent = Number.isFinite(t) ? fmt(vf) + ' м/с' : '— м/с';
+  $('explain').textContent = a > 0
+    ? `За цих умов візок прискорюється вниз. Якщо збільшити кут нахилу, складова сили тяжіння вздовж площини зростатиме.`
+    : `За цих умов прискорення вниз не додатне. Візок зі спокою не почне ковзати в цій спрощеній моделі; спробуй збільшити кут або зменшити тертя.`;
+  draw();
+}
+function draw(cartProgress=0) {
+  const w=canvas.width,h=canvas.height;
+  ctx.clearRect(0,0,w,h);
+  // ground and incline
+  ctx.fillStyle='#dce7f2'; ctx.fillRect(0,330,w,60);
+  const x0=130,y0=295, len=620, rise=Math.tan(model.rad || 0.35)*len*0.72;
+  const x1=x0+len, y1=y0-rise;
+  ctx.lineWidth=12; ctx.strokeStyle='#64748b'; ctx.lineCap='round';
+  ctx.beginPath(); ctx.moveTo(x0,y0); ctx.lineTo(x1,y1); ctx.stroke();
+  ctx.lineWidth=3; ctx.strokeStyle='#94a3b8';
+  ctx.beginPath(); ctx.moveTo(x0,y0+10); ctx.lineTo(x1,y1+10); ctx.stroke();
+  // dimension guide
+  ctx.setLineDash([6,6]); ctx.strokeStyle='#94a3b8'; ctx.lineWidth=2;
+  ctx.beginPath(); ctx.moveTo(x0,y0+25); ctx.lineTo(x1,y0+25); ctx.stroke(); ctx.setLineDash([]);
+  ctx.fillStyle='#334155'; ctx.font='17px Arial'; ctx.fillText('Похила площина',x0+220,Math.max(35,y1-25));
+  ctx.fillText(`s = ${fmt(model.s || 2,1)} м`,x0+260,y0+52);
+  // cart position from top to bottom
+  const p=Math.max(0,Math.min(1,cartProgress));
+  const cx=x1-(x1-x0)*p, cy=y1+(y0-y1)*p;
+  ctx.save(); ctx.translate(cx,cy-16); ctx.rotate(model.rad || 0.35);
+  ctx.fillStyle='#2563eb'; ctx.fillRect(-27,-23,54,24);
+  ctx.fillStyle='#bfdbfe'; ctx.fillRect(-19,-19,24,9);
+  ctx.fillStyle='#1e293b';
+  ctx.beginPath();ctx.arc(-16,4,7,0,Math.PI*2);ctx.arc(17,4,7,0,Math.PI*2);ctx.fill();
+  ctx.restore();
+  ctx.fillStyle='#0f172a'; ctx.font='16px Arial';
+  ctx.fillText('Старт',x1-45,y1-38); ctx.fillText('Фініш',x0-25,y0+35);
+  // angle marker
+  ctx.strokeStyle='#0ea5e9';ctx.lineWidth=3;
+  ctx.beginPath();ctx.arc(x0,y0,45,-model.rad,0);ctx.stroke();
+  ctx.fillStyle='#0369a1';ctx.fillText(`${model.angle || 20}°`,x0+49,y0-12);
+}
+function reset() {
+  running=false; cancelAnimationFrame(frame); elapsed=0; distanceDone=0;
+  $('run').disabled=false; $('run').textContent='▶ Запустити рух';
+  $('travel').textContent='0,00 м';
+  $('status').textContent='Симуляцію скинуто. Можна змінити параметри й запустити знову.';
+  draw(0);
+}
+function tick(ts) {
+  if (!running) return;
+  if (!last) last=ts;
+  const dt=Math.min((ts-last)/1000,0.04); last=ts;
+  elapsed += dt;
+  const {a,v0,s,t}=model;
+  let pos = v0*elapsed + 0.5*a*elapsed*elapsed;
+  if (a <= 0 && v0 <= 0) pos=0;
+  distanceDone=Math.max(0,Math.min(s,pos));
+  $('travel').textContent=fmt(distanceDone)+' м';
+  draw(distanceDone/s);
+  if (distanceDone >= s || !Number.isFinite(t) || (a<=0 && v0===0)) {
+    running=false; $('run').disabled=false; $('run').textContent='▶ Запустити знову';
+    $('status').textContent=distanceDone >= s
+      ? `Експеримент завершено. Візок подолав ${fmt(s,1)} м за модельний час ${fmt(elapsed)} с.`
+      : 'Візок не почав рух: сила тертя в моделі не менша за складову сили тяжіння вздовж площини.';
+    return;
+  }
+  frame=requestAnimationFrame(tick);
+}
+$('run').addEventListener('click',()=>{
+  if (running) return;
+  readModel();
+  if (model.a <= 0 && model.v0 <= 0) {
+    $('status').textContent='Візок не рушить зі спокою за таких параметрів. Збільш кут нахилу або зменш коефіцієнт тертя.';
+    return;
+  }
+  reset(); running=true; last=0;
+  $('run').disabled=true; $('run').textContent='Рух триває…';
+  $('status').textContent='Візок рухається похилою площиною.';
+  frame=requestAnimationFrame(tick);
+});
+$('reset').addEventListener('click',reset);
+controls.forEach(id => $(id).addEventListener('input',()=>{reset();readModel();}));
+readModel();
+</script>
+</body>
+</html>
